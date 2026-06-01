@@ -1,0 +1,260 @@
+---
+title: "Building a Blog with Next.js, MDX, and Contentlayer"
+description: "A comprehensive guide to building a modern blog with markdown rendering, syntax highlighting, and a table of contents using Next.js 13."
+image: /images/blog/blog-post-1.jpg
+date: "2023-06-01"
+authors:
+  - shadcn
+---
+
+Building a blog with Next.js has never been easier. With the combination of MDX, Contentlayer, and a few rehype plugins, you can create a powerful content-driven site with syntax highlighting, a table of contents, and rich markdown rendering.
+
+In this post, we'll walk through the architecture of a modern blog built with Next.js 13 and the App Router.
+
+## Project Setup
+
+First, let's look at the core dependencies you'll need:
+
+```bash
+pnpm add contentlayer next-contentlayer rehype-pretty-code rehype-slug rehype-autolink-headings shiki
+```
+
+The project structure follows the Next.js 13 App Router conventions:
+
+```text
+├── app/
+│   └── (marketing)/
+│       └── blog/
+│           ├── page.tsx
+│           └── [...slug]/
+│               └── page.tsx
+├── content/
+│   └── blog/
+│       └── my-post.mdx
+└── contentlayer.config.js
+```
+
+## Configuring Contentlayer
+
+Contentlayer transforms your MDX files into type-safe JSON data. Here's how to define a blog post document type:
+
+```js title="contentlayer.config.js"
+import { defineDocumentType, makeSource } from "contentlayer/source-files"
+
+export const Post = defineDocumentType(() => ({
+  name: "Post",
+  filePathPattern: `blog/**/*.mdx`,
+  contentType: "mdx",
+  fields: {
+    title: { type: "string", required: true },
+    description: { type: "string" },
+    date: { type: "date", required: true },
+    published: { type: "boolean", default: true },
+    image: { type: "string", required: true },
+    authors: { type: "list", of: { type: "string" }, required: true },
+  },
+}))
+```
+
+## Markdown Rendering with MDX
+
+MDX allows you to use React components inside your markdown files. Here's an example of a custom `Callout` component:
+
+<Callout>
+  This is a callout component rendered inside MDX. You can use any React
+  component here!
+</Callout>
+
+### Custom Components
+
+You can override default HTML elements with custom React components:
+
+```tsx title="components/mdx-components.tsx"
+const components = {
+  h1: ({ className, ...props }) => (
+    <h1
+      className={cn(
+        "mt-2 scroll-m-20 text-4xl font-bold tracking-tight",
+        className
+      )}
+      {...props}
+    />
+  ),
+  pre: ({ className, ...props }) => (
+    <pre
+      className={cn(
+        "mb-4 mt-6 overflow-x-auto rounded-lg border bg-black py-4",
+        className
+      )}
+      {...props}
+    />
+  ),
+}
+```
+
+## Syntax Highlighting
+
+We use `rehype-pretty-code` powered by Shiki for syntax highlighting. This gives us VS Code-quality highlighting with support for:
+
+- Multiple themes
+- Line highlighting
+- Word highlighting
+- Line numbers
+
+Here's how it looks with different languages:
+
+### TypeScript
+
+```ts {4-6} title="lib/utils.ts"
+import { ClassValue, clsx } from "clsx"
+import { twMerge } from "tailwind-merge"
+
+export function cn(...inputs: ClassValue[]) {
+  return twMerge(clsx(inputs))
+}
+```
+
+### React Component
+
+```tsx title="components/button.tsx"
+import * as React from "react"
+import { cva, type VariantProps } from "class-variance-authority"
+
+import { cn } from "@/lib/utils"
+
+const buttonVariants = cva(
+  "inline-flex items-center justify-center rounded-md text-sm font-medium",
+  {
+    variants: {
+      variant: {
+        default: "bg-primary text-primary-foreground hover:bg-primary/90",
+        destructive: "bg-destructive text-destructive-foreground",
+        outline: "border border-input hover:bg-accent",
+        ghost: "hover:bg-accent hover:text-accent-foreground",
+      },
+      size: {
+        default: "h-10 py-2 px-4",
+        sm: "h-9 rounded-md px-3",
+        lg: "h-11 rounded-md px-8",
+      },
+    },
+    defaultVariants: {
+      variant: "default",
+      size: "default",
+    },
+  }
+)
+
+interface ButtonProps
+  extends React.ButtonHTMLAttributes<HTMLButtonElement>,
+    VariantProps<typeof buttonVariants> {}
+
+const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
+  ({ className, variant, size, ...props }, ref) => {
+    return (
+      <button
+        className={cn(buttonVariants({ variant, size, className }))}
+        ref={ref}
+        {...props}
+      />
+    )
+  }
+)
+Button.displayName = "Button"
+```
+
+### CSS
+
+```css title="styles/globals.css"
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 0 0% 100%;
+    --foreground: 222.2 47.4% 11.2%;
+    --primary: 222.2 47.4% 11.2%;
+    --primary-foreground: 210 40% 98%;
+  }
+
+  .dark {
+    --background: 224 71% 4%;
+    --foreground: 213 31% 91%;
+    --primary: 210 40% 98%;
+    --primary-foreground: 222.2 47.4% 1.2%;
+  }
+}
+```
+
+## Table of Contents
+
+A table of contents improves navigation for longer articles. We generate it from the markdown headings using `mdast-util-toc`:
+
+```ts title="lib/toc.ts"
+import { toc } from "mdast-util-toc"
+import { remark } from "remark"
+
+export async function getTableOfContents(content: string) {
+  const result = await remark().use(getToc).process(content)
+  return result.data
+}
+```
+
+The TOC component uses an `IntersectionObserver` to highlight the currently visible section as you scroll through the article.
+
+### Scroll Spy Implementation
+
+```ts title="hooks/use-active-item.ts"
+function useActiveItem(itemIds: string[]) {
+  const [activeId, setActiveId] = React.useState<string>("")
+
+  React.useEffect(() => {
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            setActiveId(entry.target.id)
+          }
+        })
+      },
+      { rootMargin: "0% 0% -80% 0%" }
+    )
+
+    itemIds.forEach((id) => {
+      const element = document.getElementById(id)
+      if (element) observer.observe(element)
+    })
+
+    return () => observer.disconnect()
+  }, [itemIds])
+
+  return activeId
+}
+```
+
+## Deployment
+
+Once your blog is ready, deploying to Vercel is straightforward:
+
+```bash
+# Install the Vercel CLI
+pnpm add -g vercel
+
+# Deploy
+vercel --prod
+```
+
+Vercel will automatically detect your Next.js project and configure the build settings.
+
+## Summary
+
+By combining these tools, you get a blog with:
+
+1. **Type-safe content** via Contentlayer
+2. **Rich markdown rendering** with custom MDX components
+3. **Beautiful syntax highlighting** powered by Shiki
+4. **Automatic table of contents** with scroll-spy navigation
+5. **Optimized performance** with Next.js 13 server components
+
+The full source code for this blog is available on [GitHub](https://github.com/shadcn-ui/taxonomy).
